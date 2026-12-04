@@ -1,0 +1,126 @@
+import { readFileSync, readdirSync } from "node:fs";
+import { fileURLToPath } from "node:url";
+import { describe, expect, it } from "vitest";
+
+const MIGRATIONS_DIR = fileURLToPath(new URL("../supabase/migrations", import.meta.url));
+const FILES = readdirSync(MIGRATIONS_DIR).sort();
+
+function read(name: string): string {
+  return readFileSync(`${MIGRATIONS_DIR}/${name}`, "utf8");
+}
+
+describe("migraciones SQL", () => {
+  it("están en el orden previsto", () => {
+    expect(FILES).toEqual([
+      "20261130000000_schema.sql",
+      "20261130000001_functions_triggers.sql",
+      "20261130000002_rls_policies.sql",
+      "20261130000003_storage_realtime.sql",
+      "20261203000000_security_hardening.sql",
+    ]);
+  });
+
+  it("crea todas las tablas requeridas", () => {
+    const sql = read("20261130000000_schema.sql");
+    const tables = [
+      "profiles",
+      "stations",
+      "reports",
+      "report_confirmations",
+      "report_images",
+      "station_chats",
+      "conversations",
+      "conversation_members",
+      "messages",
+      "notifications",
+      "favorites",
+      "user_blocks",
+      "content_reports",
+    ];
+
+    for (const table of tables) {
+      expect(sql).toContain(`create table if not exists public.${table}`);
+    }
+  });
+
+  it("equilibra los delimitadores de funciones PL/pgSQL", () => {
+    for (const file of FILES) {
+      const delimiters = read(file).match(/\$\$/g) ?? [];
+      expect(delimiters.length % 2, file).toBe(0);
+    }
+  });
+
+  it("habilita RLS en todas las tablas públicas", () => {
+    const sql = read("20261130000002_rls_policies.sql");
+    const tables = [
+      "profiles",
+      "stations",
+      "reports",
+      "report_confirmations",
+      "report_images",
+      "station_chats",
+      "conversations",
+      "conversation_members",
+      "messages",
+      "notifications",
+      "favorites",
+      "user_blocks",
+      "content_reports",
+    ];
+
+    for (const table of tables) {
+      expect(sql).toContain(`alter table public.${table} enable row level security`);
+    }
+    expect(sql).toContain("create policy");
+  });
+
+  it("configura buckets, privilegios y Realtime", () => {
+    const sql = read("20261130000003_storage_realtime.sql");
+    expect(sql).toContain("storage.buckets");
+    expect(sql).toContain("report-images");
+    expect(sql).toContain("message-images");
+    expect(sql).toContain("avatars");
+    expect(sql).toContain("on storage.objects");
+    expect(sql).toContain("supabase_realtime");
+  });
+
+  it("siembra exactamente 26 estaciones y ningún reporte", () => {
+    const seed = readFileSync(fileURLToPath(new URL("../supabase/seed.sql", import.meta.url)), "utf8");
+    const rows = seed.split("\n").filter((line) => /^  \('/.test(line));
+    expect(rows).toHaveLength(26);
+    expect(seed).not.toMatch(/insert into public\.reports/i);
+    expect(seed).not.toMatch(/insert into auth\.users/i);
+    expect(seed).toContain("on conflict (slug) do nothing");
+    expect(seed).not.toMatch(/\);\s*\n\s*on conflict/i);
+    expect(seed).toMatch(/\)\s*\n\s*on conflict \(slug\) do nothing;/);
+  });
+
+  it("mantiene sincronizado el bloque 6 de corrección de seguridad", () => {
+    const migration = read("20261203000000_security_hardening.sql");
+    const block = readFileSync(
+      fileURLToPath(new URL("../BLOQUE_6_CORRECCION_SEGURIDAD.sql", import.meta.url)),
+      "utf8",
+    );
+    const stripComments = (sql: string) =>
+      sql
+        .split(/\r?\n/)
+        .filter((line) => !line.trim().startsWith("--"))
+        .join("\n")
+        .trim();
+
+    expect(stripComments(block)).toBe(stripComments(migration));
+    expect(migration).toContain("creador invita miembros");
+    expect(migration).toContain("protect_conversation_membership");
+    expect(migration).not.toMatch(/drop\s+table/i);
+  });
+
+  it("no contiene sentencias que borren tablas ni datos existentes", () => {
+    const allSql = [...FILES.map(read), readFileSync(fileURLToPath(new URL("../supabase/seed.sql", import.meta.url)), "utf8")].join("\n");
+
+    expect(allSql).not.toMatch(/drop\s+table/i);
+    expect(allSql).not.toMatch(/delete\s+from/i);
+    expect(allSql).not.toMatch(/truncate\s+/i);
+    expect(allSql).not.toMatch(/drop\s+schema/i);
+    expect(allSql).not.toMatch(/drop\s+column/i);
+  });
+});

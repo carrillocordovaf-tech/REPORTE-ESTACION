@@ -1,0 +1,49 @@
+@import "tailwindcss";
+
+@custom-variant dark (&:is(.dark *));
+
+@theme {
+  --color-brand-50: #eefbf4;
+  --color-brand-100: #d5f5e3;
+  --color-brand-500: #16a34a;
+  --color-brand-600: #15803d;
+  --color-brand-700: #166534;
+  --color-ink-900: #0b1f33;
+  --color-ink-800: #102b45;
+  --font-sans: ui-sans-serif, system-ui, -apple-system, "Segoe UI", sans-serif;
+}
+
+:root {
+  color-scheme: light;
+}
+
+.dark {
+  color-scheme: dark;
+}
+
+html {
+  scroll-behavior: smooth;
+}
+
+body {
+  @apply bg-slate-50 text-ink-900 antialiased dark:bg-ink-900 dark:text-slate-100;
+  min-height: 100dvh;
+}
+
+/* Evita el parpadeo de la imagen de fondo en conexiones lentas */
+img {
+  background-color: rgb(226 232 240 / 0.5);
+}
+
+:focus-visible {
+  @apply outline-2 outline-offset-2 outline-brand-600 dark:outline-brand-500;
+}
+
+@keyframes pulse-dot {
+  0%, 100% { opacity: 1; }
+  50% { opacity: 0.4; }
+}
+
+.animate-pulse-dot {
+  animation: pulse-dot 1.8s ease-in-out infinite;
+}

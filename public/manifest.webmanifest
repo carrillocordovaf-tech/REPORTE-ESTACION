@@ -1,0 +1,20 @@
+{
+  "name": "Reporte Estación",
+  "short_name": "Reporte Est.",
+  "description": "Plataforma colaborativa independiente para consultar y reportar colas y congestión en la Línea 1 del Metro de Lima.",
+  "start_url": "/",
+  "scope": "/",
+  "display": "standalone",
+  "background_color": "#0b1f33",
+  "theme_color": "#16a34a",
+  "lang": "es-PE",
+  "orientation": "portrait-primary",
+  "icons": [
+    { "src": "/icons/icon-192.png", "sizes": "192x192", "type": "image/png", "purpose": "any maskable" },
+    { "src": "/icons/icon-512.png", "sizes": "512x512", "type": "image/png", "purpose": "any maskable" }
+  ],
+  "shortcuts": [
+    { "name": "Reportar estación", "url": "/reportar", "description": "Publica el estado de una estación" },
+    { "name": "Chat de la Línea 1", "url": "/chat", "description": "Mensajería en tiempo real" }
+  ]
+}
