@@ -4,6 +4,7 @@ import {
   StationDetail,
   type StationReportView,
 } from "@/components/station-detail";
+import { recentReportCutoff } from "@/lib/congestion";
 import { isSupabaseConfigured } from "@/lib/env";
 import { STATION_SEEDS } from "@/lib/stations";
 import { getSupabaseServerClient } from "@/lib/supabase/server";
@@ -72,6 +73,7 @@ export default async function StationPage({ params }: { params: Promise<{ slug: 
     } = await supabase.auth.getUser();
     canVote = Boolean(user);
 
+    const cutoff = recentReportCutoff();
     const { data: rows } = await supabase
       .from("reports")
       .select(
@@ -79,6 +81,7 @@ export default async function StationPage({ params }: { params: Promise<{ slug: 
       )
       .eq("station_id", station.id)
       .eq("is_hidden", false)
+      .gte("created_at", cutoff)
       .order("created_at", { ascending: false })
       .limit(30);
 

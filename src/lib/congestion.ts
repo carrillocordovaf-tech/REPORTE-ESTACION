@@ -34,6 +34,11 @@ export function isReportCurrent(createdAt: string, now: string | Date = new Date
   return ageMinutes >= 0 && ageMinutes <= REPORT_WINDOW_MINUTES;
 }
 
+/** Fecha de corte para consultar solo reportes vigentes. */
+export function recentReportCutoff(now: string | Date = new Date()): string {
+  return new Date(new Date(now).getTime() - REPORT_WINDOW_MINUTES * 60_000).toISOString();
+}
+
 function levelFromRank(rank: number): CongestionLevel {
   if (rank >= 3.5) return "red";
   if (rank >= 2.5) return "orange";

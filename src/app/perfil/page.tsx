@@ -2,7 +2,22 @@ import type { Metadata } from "next";
 import Link from "next/link";
 import { requireUser } from "@/lib/auth";
 import { getSupabaseServerClient } from "@/lib/supabase/server";
+import { MyReports, type MyReportView } from "@/app/perfil/my-reports";
 import { ProfileForm } from "@/app/perfil/profile-form";
+import type { CongestionLevel, WaitBucket } from "@/lib/types";
+
+type JoinedOwnReport = {
+  id: string;
+  congestion_level: Exclude<CongestionLevel, "gray">;
+  people_count: number;
+  wait_minutes: WaitBucket;
+  created_at: string;
+  is_hidden: boolean;
+  confirmations_count: number;
+  contradictions_count: number;
+  stations: { slug: string; name: string } | Array<{ slug: string; name: string }> | null;
+  report_images: Array<{ storage_path: string }> | null;
+};
 
 export const metadata: Metadata = { title: "Mi perfil" };
 export const dynamic = "force-dynamic";
@@ -27,6 +42,40 @@ export default async function PerfilPage() {
     const station = Array.isArray(row.stations) ? row.stations[0] : row.stations;
     return station ? [{ slug: (station as { slug: string }).slug, name: (station as { name: string }).name }] : [];
   });
+
+  let ownReports: MyReportView[] = [];
+
+  if (supabase) {
+    const { data: ownReportRows } = await supabase
+      .from("reports")
+      .select(
+        "id, congestion_level, people_count, wait_minutes, created_at, is_hidden, confirmations_count, contradictions_count, stations(slug, name), report_images(storage_path)",
+      )
+      .eq("user_id", user.id)
+      .order("created_at", { ascending: false })
+      .limit(50);
+
+    ownReports = ((ownReportRows ?? []) as unknown as JoinedOwnReport[]).map((row) => {
+      const station = Array.isArray(row.stations) ? row.stations[0] : row.stations;
+      const photos = (row.report_images ?? []).map(
+        (image) => supabase.storage.from("report-images").getPublicUrl(image.storage_path).data.publicUrl,
+      );
+
+      return {
+        id: row.id,
+        stationSlug: station?.slug ?? null,
+        stationName: station?.name ?? "Estación",
+        createdAt: row.created_at,
+        level: row.congestion_level,
+        wait: row.wait_minutes,
+        people: row.people_count,
+        hidden: row.is_hidden,
+        photos,
+        confirmations: row.confirmations_count,
+        contradictions: row.contradictions_count,
+      } satisfies MyReportView;
+    });
+  }
 
   return (
     <div className="mx-auto max-w-3xl px-4 py-8">
@@ -72,6 +121,8 @@ export default async function PerfilPage() {
           </div>
         </aside>
       </div>
+
+      <MyReports reports={ownReports} />
     </div>
   );
 }

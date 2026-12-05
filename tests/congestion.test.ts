@@ -5,6 +5,7 @@ import {
   isHighCongestion,
   isReportCurrent,
   normalizeWaitLabel,
+  recentReportCutoff,
 } from "@/lib/congestion";
 import type { Report } from "@/lib/types";
 
@@ -77,6 +78,13 @@ describe("isReportCurrent", () => {
     expect(isReportCurrent("2026-11-30T11:31:00.000Z", NOW)).toBe(true);
     expect(isReportCurrent("2026-11-30T11:29:00.000Z", NOW)).toBe(false);
     expect(isReportCurrent("2026-11-30T12:05:00.000Z", NOW)).toBe(false);
+  });
+});
+
+describe("recentReportCutoff", () => {
+  it("devuelve exactamente el inicio de la ventana de 30 minutos", () => {
+    expect(recentReportCutoff(NOW)).toBe("2026-11-30T11:30:00.000Z");
+    expect(isReportCurrent(recentReportCutoff(NOW), NOW)).toBe(true);
   });
 });
 

@@ -12,6 +12,7 @@ Plataforma web/PWA **colaborativa e independiente** para consultar y reportar en
 - ✅ FASE 4 — Chat general L1, chat por estación, mensajería privada con aceptación, bloqueos, denuncias y notificaciones.
 - ✅ FASE 5 — Panel administrativo con autorización en servidor + RLS, estadísticas, tendencias y moderación.
 - ✅ FASE 6 — Conexión verificada con Supabase, pruebas automatizadas y endurecimiento de RLS.
+- ✅ FASE 7 — «Mis reportes», eliminación de reportes propios con confirmación, borrado seguro de fotografías y RLS de propiedad.
 - ⏳ Despliegue — GitHub y Vercel (requiere autorización explícita).
 
 ## Requisitos
@@ -54,8 +55,9 @@ Si tu proyecto usa la clave anon JWT clásica, cambia la segunda línea por `NEX
    4. `BLOQUE_4.sql`
    5. `BLOQUE_5.sql`
    6. `BLOQUE_6_CORRECCION_SEGURIDAD.sql`
+   7. `BLOQUE_7_MIS_REPORTES.sql`
 3. Los bloques equivalen a `supabase/migrations/` y `supabase/seed.sql`. La semilla registra únicamente las 26 estaciones operativas y sus chats; **no crea usuarios ni reportes ficticios**.
-4. Si ya ejecutaste los bloques 1–5 en un proyecto existente, ejecuta **solo** `BLOQUE_6_CORRECCION_SEGURIDAD.sql`. No borra tablas ni datos: únicamente reemplaza políticas y añade disparadores de protección.
+4. Si ya ejecutaste los bloques 1–6 en un proyecto existente, ejecuta **solo** `BLOQUE_7_MIS_REPORTES.sql`. Reemplaza la política de borrado por una de propiedad estricta, agrega el contador de reportes y oculta el reporte ficticio de pruebas. No borra tablas ni información de otras cuentas.
 5. En **Authentication → Providers → Email**, mantén activa la confirmación de correo.
 6. En **Authentication → URL Configuration**, registra:
    - `http://localhost:3000/auth/callback`
@@ -90,6 +92,7 @@ npm run test:watch # pruebas en modo observación
 - **Sin estados inventados:** si no hay reportes dentro de la ventana de 30 minutos, la estación se muestra como «Sin información».
 - **Confiabilidad transparente:** se calcula con antigüedad, confirmaciones, contradicciones y reputación; es una orientación, no una verdad oficial.
 - **Privacidad:** la geolocalización es opcional y se procesa solo en el dispositivo. Las fotos se comprimen en el navegador y se eliminan metadatos EXIF.
+- **Reportes propios:** cada usuario ve y elimina únicamente sus reportes desde `/perfil`, con confirmación previa. Al borrar se retiran también sus fotos y el estado de la estación se recalcula con los reportes vigentes.
 - **Seguridad:** consulta pública; publicar exige sesión verificada. RLS, Zod, rutas de redirect validadas, cabeceras de seguridad y buckets con políticas por usuario.
 - **Realtime eficiente:** se usan canales por sala y se evita cachear respuestas autenticadas en el service worker.
 - **Rendimiento:** consultas limitadas, índices en SQL, imágenes bajo demanda y actualizaciones con debounce.

@@ -10,7 +10,7 @@ const steps = [
   },
   {
     title: "2. Aplicar las migraciones",
-    body: "En Supabase → SQL Editor, ejecuta en orden los bloques 1 a 5 y luego BLOQUE_6_CORRECCION_SEGURIDAD.sql. Si ya ejecutaste los bloques 1–5, ejecuta únicamente el bloque 6: no borra tablas ni datos, solo endurece las políticas RLS. El seed registra solo las 26 estaciones operativas; no crea reportes ficticios.",
+    body: "En Supabase → SQL Editor, ejecuta en orden los bloques 1 a 5, luego BLOQUE_6_CORRECCION_SEGURIDAD.sql y finalmente BLOQUE_7_MIS_REPORTES.sql. Si ya ejecutaste los bloques 1–6, ejecuta únicamente el bloque 7: habilita el borrado de reportes propios, agrega el contador y oculta el reporte ficticio de pruebas sin tocar otras cuentas. El seed registra solo las 26 estaciones operativas; no crea reportes ficticios.",
   },
   {
     title: "3. Habilitar confirmación de correo",

@@ -22,10 +22,11 @@ En **SQL Editor → New query**, pega el contenido de un archivo, pulsa **Run** 
 | 4 | `migrations/20261130000003_storage_realtime.sql` | `BLOQUE_4.sql` | Buckets Storage, políticas por usuario y publicación Realtime de las tablas necesarias. |
 | 5 | `seed.sql` | `BLOQUE_5.sql` | Las **26 estaciones operativas** y un chat por estación. **No crea usuarios ni reportes ficticios.** |
 | 6 | `migrations/20261203000000_security_hardening.sql` | `BLOQUE_6_CORRECCION_SEGURIDAD.sql` | Endurecimiento de RLS: invitaciones privadas, perfil protegido, imágenes del autor y fechas del servidor. **No borra tablas ni datos.** |
+| 7 | `migrations/20261205000000_own_reports_management.sql` | `BLOQUE_7_MIS_REPORTES.sql` | Borrado de reportes propios sin límite de tiempo, contador de reportes y ocultamiento del reporte ficticio de pruebas. **No elimina información de otras cuentas.** |
 
 Los archivos `BLOQUE_*.sql` están en la raíz del proyecto y contienen solo SQL ejecutable, sin comentarios ni encabezados.
 
-> **Proyecto ya existente:** si ya ejecutaste los bloques 1–5, **no los repitas**. Ejecuta únicamente el bloque 6. Este bloque es idempotente y no elimina información; solo reemplaza políticas y agrega disparadores de protección.
+> **Proyecto ya existente:** si ya ejecutaste los bloques 1–6, **no los repitas**. Ejecuta únicamente el bloque 7. Es idempotente: reemplaza la política de borrado, agrega el disparador del contador y oculta el reporte ficticio solo si conserva exactamente los datos de prueba.
 
 Los archivos están diseñados para poder repetirse: usan `create table if not exists`, `create or replace function`, `drop policy if exists` y `on conflict do nothing`. La semilla **no sobrescribe estaciones existentes**. No hay `drop table`, `delete from`, `truncate` ni borrado de columnas. Aun así, ejecútalos una sola vez por proyecto.
 
@@ -79,6 +80,21 @@ select count(*) as chats from public.station_chats;
 
 `total_estaciones` debe ser **26** y `chats` **26**. Las primeras estaciones deben ser Bayóvar, Santa Rosa y San Martín.
 
+```sql
+-- 6. Borrado de reportes propios y contador
+select policyname, cmd, qual
+from pg_policies
+where schemaname = 'public' and tablename = 'reports'
+order by policyname;
+
+select tgname
+from pg_trigger
+where tgrelid = 'public.reports'::regclass
+  and tgname = 'reports_decrement_count';
+```
+
+Debe existir la política `usuario elimina su reporte` con condición `user_id = auth.uid()` y el disparador `reports_decrement_count`.
+
 ## Qué hace cada bloque
 
 ### Esquema
@@ -107,8 +123,9 @@ select count(*) as chats from public.station_chats;
 
 - Consulta pública habilitada para estaciones, reportes visibles y perfiles.
 - Publicar reportes o mensajes exige `auth.uid()` y cuenta no suspendida.
-- Solo el autor puede borrar su mensaje (borrado lógico) o su reporte reciente.
-- Moderadores y administradores pueden ocultar reportes y resolver denuncias.
+- Solo el autor puede borrar su mensaje (borrado lógico) o cualquier reporte propio; nadie puede borrar reportes de otra cuenta.
+- Moderadores y administradores pueden ocultar reportes y resolver denuncias, pero no borrar reportes ajenos desde la aplicación.
+- Al borrar un reporte propio se eliminan sus fotos de Storage, se descuenta el contador del perfil y la estación se recalcula con los reportes vigentes.
 - Roles y suspensiones solo los puede cambiar un administrador.
 - El bloque 6 impide que un invitado se acepte a sí mismo, que mueva su membresía a otra conversación, que altere su reputación/contadores o que adjunte fotos a reportes ajenos.
 - Las fechas de reportes y mensajes las fija el servidor; los clientes no pueden publicar con fechas futuras para mantener información «vigente» artificialmente.

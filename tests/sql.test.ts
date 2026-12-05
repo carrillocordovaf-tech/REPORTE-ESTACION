@@ -17,6 +17,7 @@ describe("migraciones SQL", () => {
       "20261130000002_rls_policies.sql",
       "20261130000003_storage_realtime.sql",
       "20261203000000_security_hardening.sql",
+      "20261205000000_own_reports_management.sql",
     ]);
   });
 
@@ -112,6 +113,30 @@ describe("migraciones SQL", () => {
     expect(migration).toContain("creador invita miembros");
     expect(migration).toContain("protect_conversation_membership");
     expect(migration).not.toMatch(/drop\s+table/i);
+  });
+
+  it("mantiene sincronizado el bloque 7 de gestión de reportes propios", () => {
+    const migration = read("20261205000000_own_reports_management.sql");
+    const block = readFileSync(
+      fileURLToPath(new URL("../BLOQUE_7_MIS_REPORTES.sql", import.meta.url)),
+      "utf8",
+    );
+    const normalize = (sql: string) =>
+      sql
+        .split(/\r?\n/)
+        .filter((line) => !line.trim().startsWith("--"))
+        .map((line) => line.trimEnd())
+        .join("\n")
+        .replace(/\n{2,}/g, "\n\n")
+        .trim();
+
+    expect(normalize(block)).toBe(normalize(migration));
+    expect(migration).toMatch(
+      /create policy "usuario elimina su reporte" on public\.reports for delete\s+using \(user_id = auth\.uid\(\)\);/,
+    );
+    expect(migration).toContain("decrement_reports_count");
+    expect(migration).toContain("after delete on public.reports");
+    expect(migration).not.toMatch(/for delete[\s\S]*?public\.is_(admin|moderator)\(\)/);
   });
 
   it("no contiene sentencias que borren tablas ni datos existentes", () => {
