@@ -240,6 +240,76 @@ describe("migraciones SQL", () => {
     );
   });
 
+  it("permite al administrador editar su perfil sin abrir escalamiento de rol", () => {
+    const sql = read("20261208000000_roles_administration.sql");
+    const policy = sql.match(/create policy "perfil propio"[\s\S]*?;/)?.[0] ?? "";
+
+    expect(policy).toContain("id = auth.uid()");
+    expect(policy).toContain("role = public.current_user_role()");
+    expect(policy).toContain("is_suspended = false");
+    expect(policy).not.toContain("role in ('user', 'moderator')");
+
+    expect(sql).toContain("create trigger profiles_prevent_self_role");
+    expect(sql).toContain("create trigger profiles_enforce_single_admin");
+    expect(sql).toContain("create trigger profiles_protect_primary_admin");
+    expect(sql).toContain("create trigger profiles_protect_primary_delete");
+    expect(sql).toContain("new.role is distinct from old.role then");
+  });
+
+  it("mantiene privadas las fotos de reportes retirados y usa URLs firmadas", () => {
+    const sql = read("20261208000000_roles_administration.sql");
+    const images = sql.match(/create policy "imagenes visibles"[\s\S]*?;/)?.[0] ?? "";
+    const storage = sql.match(/create policy "ver fotos de reportes visibles"[\s\S]*?;/)?.[0] ?? "";
+
+    expect(images).toContain("report_images.moderation_status = 'visible'");
+    expect(images).toContain("r.is_hidden = false");
+    expect(images).not.toContain("is_moderator");
+    expect(storage).toContain("ri.moderation_status = 'visible' and r.is_hidden = false");
+    expect(sql).toContain("update storage.buckets set public = false where id = 'report-images'");
+  });
+
+  it("restringe las conversaciones privadas a sus miembros aceptados", () => {
+    const sql = read("20261208000000_roles_administration.sql");
+    const hardening = read("20261203000000_security_hardening.sql");
+    const conversations = sql.match(/create policy "conversaciones de miembros"[\s\S]*?;/)?.[0] ?? "";
+    const messages = sql.match(/create policy "mensajes autorizados"[\s\S]*?;/)?.[0] ?? "";
+
+    expect(conversations).toContain("m.status in ('pending', 'accepted')");
+    expect(conversations).toContain("conversations.created_by = auth.uid()");
+    expect(conversations).not.toContain("is_admin");
+    expect(conversations).not.toContain("is_moderator");
+
+    expect(messages).toContain("public.can_access_conversation(messages.conversation_id)");
+    expect(messages).toContain("messages.is_deleted");
+    expect(messages).not.toContain("is_admin");
+    expect(messages).not.toContain("is_moderator");
+
+    const access = hardening.match(
+      /create or replace function public\.can_access_conversation[\s\S]*?\$\$;/,
+    )?.[0] ?? "";
+    expect(access).toContain("me.status = 'accepted'");
+  });
+
+  it("obliga a todas las RPC administrativas a validar is_admin()", () => {
+    const sql = read("20261208000000_roles_administration.sql");
+
+    for (const fn of [
+      "log_admin_action",
+      "admin_set_user_suspension",
+      "admin_set_report_visibility",
+      "admin_resolve_content_report",
+      "admin_set_image_moderation",
+      "admin_delete_public_message",
+      "admin_update_station",
+      "admin_update_setting",
+    ]) {
+      const body = sql.match(
+        new RegExp(`create or replace function public\\.${fn}\\([\\s\\S]*?\\$\\$;`),
+      )?.[0] ?? "";
+      expect(body, fn).toContain("if not public.is_admin() then");
+    }
+  });
+
   it("no contiene sentencias que borren tablas ni datos existentes", () => {
     const allSql = [...FILES.map(read), readFileSync(fileURLToPath(new URL("../supabase/seed.sql", import.meta.url)), "utf8")].join("\n");
 
