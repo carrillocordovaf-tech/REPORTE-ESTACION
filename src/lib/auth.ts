@@ -1,5 +1,6 @@
 import { redirect } from "next/navigation";
 import { safeNextPath } from "@/lib/redirect";
+import { isPrimaryAdmin } from "@/lib/roles";
 import { getSupabaseServerClient } from "@/lib/supabase/server";
 import type { UserRole } from "@/lib/types";
 
@@ -35,8 +36,13 @@ export async function requireUser(nextPath = "/"): Promise<SessionUser> {
   return user;
 }
 
+/**
+ * El panel administrativo pertenece solo a la cuenta principal.
+ * La comprobación combina rol admin y correo verificado en el servidor;
+ * las políticas RLS y las RPC repiten la validación en la base de datos.
+ */
 export async function requireAdmin(): Promise<SessionUser> {
   const user = await requireUser("/admin");
-  if (user.role !== "admin" && user.role !== "moderator") redirect("/acceso-denegado");
+  if (!isPrimaryAdmin(user)) redirect("/acceso-denegado");
   return user;
 }

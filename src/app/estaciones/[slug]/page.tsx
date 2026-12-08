@@ -7,6 +7,7 @@ import {
 import { recentReportCutoff } from "@/lib/congestion";
 import { isSupabaseConfigured } from "@/lib/env";
 import { STATION_SEEDS } from "@/lib/stations";
+import { signReportImages } from "@/lib/storage";
 import { getSupabaseServerClient } from "@/lib/supabase/server";
 import type { Station } from "@/lib/types";
 
@@ -104,11 +105,16 @@ export default async function StationPage({ params }: { params: Promise<{ slug: 
       }
     }
 
+    const signedPhotos = await signReportImages(
+      supabase,
+      joined.flatMap((row) => (row.report_images ?? []).map((image) => image.storage_path)),
+    );
+
     reports = joined.map((row) => {
       const profile = Array.isArray(row.profiles) ? row.profiles[0] : row.profiles;
-      const photos = (row.report_images ?? []).map((image) =>
-        supabase.storage.from("report-images").getPublicUrl(image.storage_path).data.publicUrl,
-      );
+      const photos = (row.report_images ?? [])
+        .map((image) => signedPhotos[image.storage_path])
+        .filter((url): url is string => Boolean(url));
 
       return {
         id: row.id,

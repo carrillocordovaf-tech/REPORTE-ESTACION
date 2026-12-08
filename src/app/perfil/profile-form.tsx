@@ -3,6 +3,7 @@
 import { LoaderCircle } from "lucide-react";
 import { useState } from "react";
 import { compressImage, validateImageFile } from "@/lib/image";
+import { ROLE_LABELS } from "@/lib/roles";
 import { profileSchema } from "@/lib/validation";
 import { getSupabaseBrowserClient } from "@/lib/supabase/client";
 import type { UserRole } from "@/lib/types";
@@ -145,7 +146,7 @@ export function ProfileForm({
       </div>
 
       <div className="grid grid-cols-3 gap-2 rounded-xl bg-slate-50 p-3 text-center text-xs dark:bg-white/5">
-        <div><p className="font-bold capitalize">{role}</p><p className="text-slate-500">Rol</p></div>
+        <div><p className="font-bold">{ROLE_LABELS[role]}</p><p className="text-slate-500">Rol</p></div>
         <div><p className="font-bold">{reputation}</p><p className="text-slate-500">Reputación</p></div>
         <div><p className="font-bold">{reportsCount}</p><p className="text-slate-500">Reportes</p></div>
       </div>

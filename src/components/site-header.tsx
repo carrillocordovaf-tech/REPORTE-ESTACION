@@ -4,6 +4,7 @@ import { Bell, LogIn, LogOut, Menu, Search, ShieldCheck, UserRound, X } from "lu
 import Link from "next/link";
 import { useEffect, useState } from "react";
 import { isSupabaseConfigured } from "@/lib/env";
+import { isPrimaryAdminEmail, PRIMARY_ADMIN_ID } from "@/lib/roles";
 import { getSupabaseBrowserClient } from "@/lib/supabase/client";
 import { ThemeToggle } from "@/components/theme-toggle";
 
@@ -37,7 +38,13 @@ export function SiteHeader() {
         .select("role")
         .eq("id", user.id)
         .maybeSingle();
-      if (profile?.role === "admin" || profile?.role === "moderator") setIsAdmin(true);
+      if (
+        user.id === PRIMARY_ADMIN_ID &&
+        profile?.role === "admin" &&
+        isPrimaryAdminEmail(user.email)
+      ) {
+        setIsAdmin(true);
+      }
     }
     void load();
 
