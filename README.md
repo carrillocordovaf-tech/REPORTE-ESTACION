@@ -13,6 +13,7 @@ Plataforma web/PWA **colaborativa e independiente** para consultar y reportar en
 - ✅ FASE 5 — Panel administrativo con autorización en servidor + RLS, estadísticas, tendencias y moderación.
 - ✅ FASE 6 — Conexión verificada con Supabase, pruebas automatizadas y endurecimiento de RLS.
 - ✅ FASE 7 — «Mis reportes», eliminación de reportes propios con confirmación, borrado seguro de fotografías y RLS de propiedad.
+- ✅ FASE 8 — Administrador único, panel `/admin` con dashboard y secciones, auditoría inmutable, motivos de suspensión, privacidad de conversaciones y fotos con URLs firmadas.
 - ⏳ Despliegue — GitHub y Vercel (requiere autorización explícita).
 
 ## Requisitos
@@ -56,8 +57,9 @@ Si tu proyecto usa la clave anon JWT clásica, cambia la segunda línea por `NEX
    5. `BLOQUE_5.sql`
    6. `BLOQUE_6_CORRECCION_SEGURIDAD.sql`
    7. `BLOQUE_7_MIS_REPORTES.sql`
+   8. `BLOQUE_8_ROLES_ADMINISTRACION.sql`
 3. Los bloques equivalen a `supabase/migrations/` y `supabase/seed.sql`. La semilla registra únicamente las 26 estaciones operativas y sus chats; **no crea usuarios ni reportes ficticios**.
-4. Si ya ejecutaste los bloques 1–6 en un proyecto existente, ejecuta **solo** `BLOQUE_7_MIS_REPORTES.sql`. Reemplaza la política de borrado por una de propiedad estricta, agrega el contador de reportes y oculta el reporte ficticio de pruebas. No borra tablas ni información de otras cuentas.
+4. Si ya ejecutaste los bloques 1–7 en un proyecto existente, ejecuta **solo** `BLOQUE_8_ROLES_ADMINISTRACION.sql`. Crea la auditoría, la configuración y las RPC de moderación, protege la cuenta principal y retira el acceso administrativo a conversaciones privadas. No borra tablas ni datos. El procedimiento de reversión está en `BLOQUE_8_REVERSION.sql`.
 5. En **Authentication → Providers → Email**, mantén activa la confirmación de correo.
 6. En **Authentication → URL Configuration**, registra:
    - `http://localhost:3000/auth/callback`

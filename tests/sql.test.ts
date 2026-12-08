@@ -18,6 +18,7 @@ describe("migraciones SQL", () => {
       "20261130000003_storage_realtime.sql",
       "20261203000000_security_hardening.sql",
       "20261205000000_own_reports_management.sql",
+      "20261208000000_roles_administration.sql",
     ]);
   });
 
@@ -137,6 +138,52 @@ describe("migraciones SQL", () => {
     expect(migration).toContain("decrement_reports_count");
     expect(migration).toContain("after delete on public.reports");
     expect(migration).not.toMatch(/for delete[\s\S]*?public\.is_(admin|moderator)\(\)/);
+  });
+
+  it("mantiene sincronizado el bloque 8 de roles y administración", () => {
+    const migration = read("20261208000000_roles_administration.sql");
+    const block = readFileSync(
+      fileURLToPath(new URL("../BLOQUE_8_ROLES_ADMINISTRACION.sql", import.meta.url)),
+      "utf8",
+    );
+    const normalize = (sql: string) =>
+      sql
+        .split(/\r?\n/)
+        .filter((line) => !line.trim().startsWith("--"))
+        .map((line) => line.trimEnd())
+        .join("\n")
+        .replace(/\n{2,}/g, "\n\n")
+        .trim();
+
+    const unwrapped = block.replace(/^\s*begin;\s*/i, "").replace(/\s*commit;\s*$/i, "");
+    expect(normalize(unwrapped)).toBe(normalize(migration));
+    expect(migration).toContain("b684db5f-fc6d-4353-b1ca-0ef3fff5ceb6");
+    expect(migration).toContain("carrillocordovaf@gmail.com");
+    expect(migration).toContain("admin_set_user_suspension");
+    expect(migration).toContain("admin_audit_log");
+    expect(migration).toContain("app_settings");
+    expect(migration).toContain("user_moderation");
+    expect(migration).toContain("update storage.buckets set public = false where id = 'report-images'");
+    expect(migration).not.toMatch(/drop\s+table/i);
+    expect(migration).not.toMatch(/delete\s+from/i);
+  });
+
+  it("protege la cuenta principal y retira el acceso administrativo a lo privado", () => {
+    const sql = read("20261208000000_roles_administration.sql");
+    expect(sql).toContain("protect_primary_admin_fields");
+    expect(sql).toContain("protect_primary_admin_delete");
+    expect(sql).toContain("prevent_self_role_change");
+
+    const messagesPolicy = sql.match(/create policy "mensajes autorizados"[\s\S]*?;/)?.[0] ?? "";
+    const conversationsPolicy =
+      sql.match(/create policy "conversaciones de miembros"[\s\S]*?;/)?.[0] ?? "";
+    expect(messagesPolicy).toContain("public.can_access_conversation(conversation_id)");
+    expect(messagesPolicy).not.toContain("is_admin");
+    expect(messagesPolicy).not.toContain("is_moderator");
+    expect(conversationsPolicy).not.toContain("is_admin");
+
+    expect(sql).toContain("revoke all on function public.admin_set_user_suspension");
+    expect(sql).toContain("grant execute on function public.admin_set_user_suspension");
   });
 
   it("no contiene sentencias que borren tablas ni datos existentes", () => {

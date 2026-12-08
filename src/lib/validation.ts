@@ -30,6 +30,14 @@ export const reportReasonSchema = z
   .min(5, "Explica el motivo con al menos 5 caracteres")
   .max(500, "El motivo no puede superar los 500 caracteres");
 
+export const adminReasonSchema = reportReasonSchema;
+
+export const adminResolutionStatusSchema = z.enum(["resolved", "dismissed"]);
+
+export const adminReportStatusSchema = z.enum(["all", "vigente", "retirado", "vencido"]);
+
+export const adminComplaintStatusSchema = z.enum(["all", "pending", "resolved", "dismissed"]);
+
 export const profileSchema = z.object({
   username: z
     .string()
