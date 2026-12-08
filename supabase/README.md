@@ -116,7 +116,7 @@ where schemaname = 'public'
 order by tablename, policyname;
 ```
 
-La cuenta principal debe ser la única con `role = 'admin'`; el resto debe tener `role = 'user'`. Las políticas de conversaciones y mensajes **no deben mencionar** `is_admin()` ni `is_moderator()`. La tabla `admin_audit_log` se llena automáticamente al usar el panel.
+La cuenta principal debe ser la única con `role = 'admin'`; el resto debe tener `role = 'user'`. Si una base antigua conserva cuentas con `role = 'moderator'`, el bloque 8 las mantiene para no romper datos, pero **no les concede acceso al panel ni privilegios RLS**. Las políticas de conversaciones y mensajes **no deben mencionar** `is_admin()` ni `is_moderator()`. La tabla `admin_audit_log` se llena automáticamente al usar el panel.
 
 Para comprobar la protección de la cuenta principal, intenta desde el SQL Editor:
 
@@ -156,7 +156,7 @@ Debe responder con un error de protección. **No uses `service_role` para saltar
 - Consulta pública habilitada para estaciones, reportes visibles y perfiles.
 - Publicar reportes o mensajes exige `auth.uid()` y cuenta no suspendida.
 - Solo el autor puede borrar su mensaje (borrado lógico) o cualquier reporte propio; nadie puede borrar reportes de otra cuenta.
-- El bloque 8 deja un único administrador: la cuenta principal. Las labores de moderación se ejecutan mediante RPC que validan el rol, exigen motivo y escriben en `admin_audit_log`.
+- El bloque 8 deja un único administrador: la cuenta principal. Las labores de moderación se ejecutan mediante RPC que validan el rol, exigen motivo y escriben en `admin_audit_log`. El valor heredado `moderator` se conserva sin privilegios para no romper cuentas antiguas.
 - El administrador no puede leer conversaciones privadas ni mensajes privados ajenos. Una denuncia permite marcar el mensaje como eliminado sin exponer su contenido.
 - Al borrar un reporte propio se eliminan sus fotos de Storage, se descuenta el contador del perfil y la estación se recalcula con los reportes vigentes.
 - Suspensiones, retiros de reportes, denuncias, imágenes, estaciones y configuración solo se aplican por RPC auditadas; no hay escritura directa del panel sobre esas tablas.

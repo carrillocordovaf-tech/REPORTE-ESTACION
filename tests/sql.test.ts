@@ -186,6 +186,23 @@ describe("migraciones SQL", () => {
     expect(sql).toContain("grant execute on function public.admin_set_user_suspension");
   });
 
+  it("conserva el rol heredado moderator sin privilegios administrativos", () => {
+    const sql = read("20261208000000_roles_administration.sql");
+
+    expect(sql).toContain("new.role not in ('user', 'moderator', 'admin')");
+    expect(sql).toContain("and role = 'admin';");
+    expect(sql).not.toMatch(/and role <> 'user';/);
+    expect(sql).toContain("role in ('user', 'moderator')");
+
+    const policies = sql.match(/create policy[\s\S]*?;/g) ?? [];
+    expect(policies.length).toBeGreaterThan(0);
+    for (const policy of policies) {
+      expect(policy).not.toContain("is_moderator");
+    }
+
+    expect(sql).toContain("select public.current_user_role() in ('moderator', 'admin')");
+  });
+
   it("no contiene sentencias que borren tablas ni datos existentes", () => {
     const allSql = [...FILES.map(read), readFileSync(fileURLToPath(new URL("../supabase/seed.sql", import.meta.url)), "utf8")].join("\n");
 

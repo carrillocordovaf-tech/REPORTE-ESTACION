@@ -131,11 +131,13 @@ $$;
 grant execute on function public.is_admin() to anon, authenticated;
 
 -- Solo puede existir una cuenta con rol admin: la cuenta principal.
+-- El valor heredado 'moderator' se acepta para no romper cuentas existentes,
+-- pero no otorga acceso al panel ni privilegios RLS en este bloque.
 create or replace function public.enforce_single_admin()
 returns trigger language plpgsql security definer set search_path = public as $$
 begin
-  if new.role not in ('user', 'admin') then
-    raise exception 'Rol no permitido. Solo existen las cuentas user y la cuenta admin principal.';
+  if new.role not in ('user', 'moderator', 'admin') then
+    raise exception 'Rol no permitido. Usa user o admin.';
   end if;
 
   if new.role = 'admin' and not public.is_primary_admin_profile(new.id) then
@@ -728,26 +730,21 @@ $$;
 -- ---------------------------------------------------------------------------
 -- 10. Regularización de roles existentes y bloqueo de escalamiento
 -- ---------------------------------------------------------------------------
+-- La cuenta principal obtiene admin solo si coinciden UUID y correo.
 update public.profiles p
-set role = case
-  when p.id = 'b684db5f-fc6d-4353-b1ca-0ef3fff5ceb6'
-    and lower(u.email) = 'carrillocordovaf@gmail.com' then 'admin'
-  else 'user'
-end
+set role = 'admin'
 from auth.users u
 where p.id = u.id
-  and (
-    p.id = 'b684db5f-fc6d-4353-b1ca-0ef3fff5ceb6'
-    or lower(u.email) = 'carrillocordovaf@gmail.com'
-    or p.role in ('admin', 'moderator')
-  );
+  and p.id = 'b684db5f-fc6d-4353-b1ca-0ef3fff5ceb6'
+  and lower(u.email) = 'carrillocordovaf@gmail.com';
 
--- Cualquier perfil restante con rol elevado vuelve a user. Esto cubre perfiles
--- huérfanos que no tengan fila en auth.users.
+-- Cualquier otra cuenta con rol admin vuelve a user. Los roles 'moderator'
+-- heredados se conservan tal cual para no romper datos existentes; el bloque 8
+-- ya no crea moderadores ni les concede acceso al panel o privilegios RLS.
 update public.profiles
 set role = 'user'
 where id <> 'b684db5f-fc6d-4353-b1ca-0ef3fff5ceb6'
-  and role <> 'user';
+  and role = 'admin';
 
 update public.profiles
 set is_suspended = false
@@ -774,6 +771,19 @@ create trigger profiles_prevent_self_role before update on public.profiles
 -- ---------------------------------------------------------------------------
 -- Perfiles: el admin no modifica directamente; usa RPC auditadas.
 drop policy if exists "admin gestiona perfiles" on public.profiles;
+
+-- El usuario solo edita su propio perfil. No puede cambiar su rol ni su estado;
+-- los triggers del bloque 8 lo impiden además a nivel de fila. Se admite el
+-- valor heredado 'moderator' para que una cuenta antigua pueda seguir editando
+-- sus datos, sin obtener privilegios nuevos.
+drop policy if exists "perfil propio" on public.profiles;
+create policy "perfil propio" on public.profiles for update
+  using (id = auth.uid() and not public.is_suspended())
+  with check (
+    id = auth.uid()
+    and role in ('user', 'moderator')
+    and is_suspended = false
+  );
 
 -- Reportes: el admin ve todo, pero solo oculta/restaura mediante RPC.
 drop policy if exists "reportes visibles" on public.reports;
@@ -897,11 +907,12 @@ grant execute on function public.admin_delete_public_message(uuid, text) to auth
 grant execute on function public.admin_update_station(uuid, text, text, text, boolean) to authenticated;
 grant execute on function public.admin_update_setting(text, jsonb, text) to authenticated;
 
--- La función de moderadores queda equivalente al administrador único para
--- evitar que un rol heredado conserve permisos.
+-- Compatibilidad con el rol heredado 'moderator': la función se mantiene para
+-- no romper código antiguo, pero ninguna política del bloque 8 la usa y no
+-- concede acceso al panel ni permisos sobre datos privados.
 create or replace function public.is_moderator()
 returns boolean language sql stable security definer set search_path = public as $$
-  select public.is_admin();
+  select public.current_user_role() in ('moderator', 'admin');
 $$;
 
 grant execute on function public.is_moderator() to anon, authenticated;
