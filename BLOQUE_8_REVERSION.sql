@@ -12,6 +12,8 @@ drop trigger if exists profiles_protect_primary_admin on public.profiles;
 drop trigger if exists profiles_protect_primary_delete on public.profiles;
 drop trigger if exists profiles_prevent_self_role on public.profiles;
 drop trigger if exists reports_prevent_duplicates on public.reports;
+drop trigger if exists content_reports_prevent_duplicates on public.content_reports;
+drop index if exists public.content_reports_unique_reporter_target_idx;
 
 drop function if exists public.admin_update_setting(text, jsonb, text);
 drop function if exists public.admin_update_station(uuid, text, text, text, boolean);
@@ -23,6 +25,7 @@ drop function if exists public.admin_set_user_suspension(uuid, boolean, text);
 drop function if exists public.log_admin_action(text, text, text, text, text, jsonb);
 
 drop function if exists public.prevent_duplicate_reports();
+drop function if exists public.prevent_duplicate_content_reports();
 drop function if exists public.prevent_self_role_change();
 drop function if exists public.protect_primary_admin_delete();
 drop function if exists public.protect_primary_admin_fields();

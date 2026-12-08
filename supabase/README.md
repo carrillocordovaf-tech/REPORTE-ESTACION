@@ -114,9 +114,27 @@ from pg_policies
 where schemaname = 'public'
   and tablename in ('conversations', 'conversation_members', 'messages')
 order by tablename, policyname;
+
+-- 8. Endurecimiento: las funciones internas no deben ser ejecutables por clientes
+select p.proname, r.rolname
+from pg_proc p
+join pg_namespace n on n.oid = p.pronamespace
+cross join (values ('anon'), ('authenticated')) as r(rolname)
+where n.nspname = 'public'
+  and p.proname in (
+    'handle_new_user', 'enforce_rate_limit', 'refresh_report_scores',
+    'protect_profile_privileged_fields', 'protect_primary_admin_fields',
+    'prevent_self_role_change'
+  )
+  and has_function_privilege(r.rolname, p.oid, 'execute')
+order by p.proname, r.rolname;
 ```
 
+La última consulta debe devolver **0 filas**. Si devuelve alguna, el bloque 8 no se aplicó por completo.
+
 La cuenta principal debe ser la única con `role = 'admin'`; el resto debe tener `role = 'user'`. Si una base antigua conserva cuentas con `role = 'moderator'`, el bloque 8 las mantiene para no romper datos, pero **no les concede acceso al panel ni privilegios RLS**. Las políticas de conversaciones y mensajes **no deben mencionar** `is_admin()` ni `is_moderator()`. La tabla `admin_audit_log` se llena automáticamente al usar el panel.
+
+El bloque 8 también revoca `EXECUTE` de las funciones internas y de trigger: solo `is_admin()`, `is_suspended()`, `current_user_role()`, `can_access_conversation()` y `can_read_message_image()` quedan disponibles para evaluar políticas RLS. Los límites anti-spam y la denuncia duplicada se serializan por usuario con un bloqueo transaccional (`pg_advisory_xact_lock`), de modo que dos solicitudes simultáneas no pueden superar el límite. El índice único de denuncias se crea solo si no existen duplicados previos; si los hubiera, no se borra nada y un trigger impide que se acumulen nuevos.
 
 Para comprobar la protección de la cuenta principal, intenta desde el SQL Editor:
 

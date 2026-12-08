@@ -25,11 +25,55 @@ create index if not exists reports_hidden_created_idx
   on public.reports (is_hidden, created_at desc);
 
 -- Evita denuncias duplicadas del mismo usuario contra el mismo contenido.
-create unique index if not exists content_reports_unique_reporter_target_idx
-  on public.content_reports (
-    reporter_id,
-    (coalesce(message_id, report_id, report_image_id))
+-- Si una base antigua ya tuviera duplicados, NO se borra ningún dato: se omite
+-- la creación del índice y el trigger siguiente impide que se acumulen nuevos.
+do $$
+begin
+  -- Evita que una denuncia nueva entre mientras se comprueba el índice.
+  lock table public.content_reports in share row exclusive mode;
+
+  if exists (
+    select 1
+    from public.content_reports
+    group by reporter_id, coalesce(message_id, report_id, report_image_id)
+    having count(*) > 1
+  ) then
+    raise notice 'Hay denuncias duplicadas previas: se omite el índice único y se activa el trigger antiduplicados.';
+  else
+    execute 'create unique index if not exists content_reports_unique_reporter_target_idx
+      on public.content_reports (reporter_id, (coalesce(message_id, report_id, report_image_id)))';
+  end if;
+end $$;
+
+create or replace function public.prevent_duplicate_content_reports()
+returns trigger language plpgsql security definer set search_path = public as $$
+begin
+  -- Serializa las denuncias simultáneas del mismo usuario contra el mismo
+  -- contenido, incluso si el índice único no pudo crearse por duplicados viejos.
+  perform pg_advisory_xact_lock(
+    hashtextextended(
+      'report:' || new.reporter_id::text || ':'
+        || coalesce(new.message_id, new.report_id, new.report_image_id)::text,
+      0
+    )
   );
+
+  if exists (
+    select 1
+    from public.content_reports cr
+    where cr.reporter_id = new.reporter_id
+      and coalesce(cr.message_id, cr.report_id, cr.report_image_id)
+        = coalesce(new.message_id, new.report_id, new.report_image_id)
+  ) then
+    raise exception 'Ya denunciaste este contenido.';
+  end if;
+  return new;
+end;
+$$;
+
+drop trigger if exists content_reports_prevent_duplicates on public.content_reports;
+create trigger content_reports_prevent_duplicates before insert on public.content_reports
+  for each row execute function public.prevent_duplicate_content_reports();
 
 -- ---------------------------------------------------------------------------
 -- 2. Motivo privado de suspensión (solo el administrador puede leerlo)
@@ -120,11 +164,18 @@ returns boolean language sql stable security definer set search_path = public as
     );
 $$;
 
--- La verificación de administrador exige simultáneamente el UUID y el correo
--- principal. Así una cuenta con rol admin heredado no obtiene acceso por RLS.
+-- La verificación de administrador exige simultáneamente el UUID, el correo
+-- principal y el rol admin del perfil. Así una cuenta con rol admin heredado,
+-- o un perfil manipulado, no obtiene acceso por RLS ni por las RPC.
 create or replace function public.is_admin()
 returns boolean language sql stable security definer set search_path = public as $$
-  select public.is_primary_admin_profile(auth.uid());
+  select public.is_primary_admin_profile(auth.uid())
+    and exists (
+      select 1
+      from public.profiles p
+      where p.id = auth.uid()
+        and p.role = 'admin'
+    );
 $$;
 
 grant execute on function public.is_admin() to anon, authenticated;
@@ -566,20 +617,28 @@ declare
   max_items integer;
   window_interval interval;
 begin
+  if tg_table_name not in ('reports', 'messages') then
+    return new;
+  end if;
+
+  -- Bloqueo por usuario y tabla durante la transacción. Sin él, dos solicitudes
+  -- simultáneas podrían leer el mismo conteo y superar el límite.
+  perform pg_advisory_xact_lock(
+    hashtextextended('rate:' || tg_table_name || ':' || new.user_id::text, 0)
+  );
+
   if tg_table_name = 'reports' then
     select coalesce((
       select (value #>> '{}')::integer from public.app_settings
       where key = 'max_reports_per_10_minutes'
     ), 3) into max_items;
     window_interval := interval '10 minutes';
-  elsif tg_table_name = 'messages' then
+  else
     select coalesce((
       select (value #>> '{}')::integer from public.app_settings
       where key = 'max_messages_per_minute'
     ), 20) into max_items;
     window_interval := interval '1 minute';
-  else
-    return new;
   end if;
 
   execute format(
@@ -598,6 +657,12 @@ $$;
 create or replace function public.prevent_duplicate_reports()
 returns trigger language plpgsql security definer set search_path = public as $$
 begin
+  -- Mismo bloqueo que usa el límite de frecuencia: serializa las publicaciones
+  -- del usuario para que dos reportes idénticos simultáneos no pasen la prueba.
+  perform pg_advisory_xact_lock(
+    hashtextextended('rate:reports:' || new.user_id::text, 0)
+  );
+
   if exists (
     select 1
     from public.reports r
@@ -771,16 +836,16 @@ create trigger profiles_prevent_self_role before update on public.profiles
 -- Perfiles: el admin no modifica directamente; usa RPC auditadas.
 drop policy if exists "admin gestiona perfiles" on public.profiles;
 
--- El usuario solo edita su propio perfil. No puede cambiar su rol ni su estado;
--- los triggers del bloque 8 lo impiden además a nivel de fila. Se admite el
--- valor heredado 'moderator' para que una cuenta antigua pueda seguir editando
--- sus datos, sin obtener privilegios nuevos.
+-- El usuario solo edita su propio perfil y debe conservar exactamente su rol
+-- actual. Esto permite que el administrador principal edite sus datos, que una
+-- cuenta heredada 'moderator' siga editando los suyos y que nadie pueda
+-- ascender de rol desde el cliente. Los triggers del bloque 8 lo refuerzan.
 drop policy if exists "perfil propio" on public.profiles;
 create policy "perfil propio" on public.profiles for update
   using (id = auth.uid() and not public.is_suspended())
   with check (
     id = auth.uid()
-    and role in ('user', 'moderator')
+    and role = public.current_user_role()
     and is_suspended = false
   );
 
@@ -792,58 +857,106 @@ create policy "reportes visibles" on public.reports for select
 drop policy if exists "moderador oculta reportes" on public.reports;
 
 -- Estaciones: la escritura directa se retira para que todo cambio pase por la
--- RPC auditada. La lectura pública se conserva.
+-- RPC auditada. La lectura pública se conserva. También se revocan los permisos
+-- de escritura heredados del bloque 2.
 drop policy if exists "admin gestiona estaciones" on public.stations;
+revoke insert, update, delete on public.stations from anon, authenticated;
 
--- Imágenes de reportes: el admin puede revisarlas y moderarlas por RPC.
+-- Imágenes de reportes: el admin puede revisarlas y moderarlas por RPC. Una
+-- imagen visible solo se lista si su reporte no está retirado; el autor y el
+-- admin conservan acceso. La descarga real exige además una URL firmada.
 drop policy if exists "imagenes visibles" on public.report_images;
 create policy "imagenes visibles" on public.report_images for select
-  using (moderation_status = 'visible' or uploaded_by = auth.uid() or public.is_admin());
+  using (
+    public.is_admin()
+    or report_images.uploaded_by = auth.uid()
+    or (
+      report_images.moderation_status = 'visible'
+      and exists (
+        select 1
+        from public.reports r
+        where r.id = report_images.report_id
+          and r.is_hidden = false
+      )
+    )
+  );
 
 drop policy if exists "usuario elimina su imagen" on public.report_images;
 create policy "usuario elimina su imagen" on public.report_images for delete
-  using (uploaded_by = auth.uid());
+  using (report_images.uploaded_by = auth.uid());
 
--- Conversaciones privadas: se elimina el acceso administrativo general.
+-- Conversaciones privadas: se elimina el acceso administrativo general. Solo
+-- el creador y los miembros con invitación pendiente o aceptada pueden ver la
+-- conversación; un miembro rechazado o un tercero no tienen acceso.
 drop policy if exists "conversaciones de miembros" on public.conversations;
 create policy "conversaciones de miembros" on public.conversations for select
   using (
-    created_by = auth.uid()
+    conversations.created_by = auth.uid()
     or exists (
-      select 1 from public.conversation_members m
-      where m.conversation_id = id and m.user_id = auth.uid()
+      select 1
+      from public.conversation_members m
+      where m.conversation_id = conversations.id
+        and m.user_id = auth.uid()
+        and m.status in ('pending', 'accepted')
     )
   );
 
 drop policy if exists "actualizar conversacion" on public.conversations;
 create policy "actualizar conversacion" on public.conversations for update
-  using (created_by = auth.uid())
-  with check (created_by = auth.uid());
+  using (conversations.created_by = auth.uid())
+  with check (conversations.created_by = auth.uid());
 
 drop policy if exists "miembros visibles" on public.conversation_members;
 create policy "miembros visibles" on public.conversation_members for select
-  using (user_id = auth.uid() or public.can_access_conversation(conversation_id));
+  using (
+    conversation_members.user_id = auth.uid()
+    or public.can_access_conversation(conversation_members.conversation_id)
+  );
 
 drop policy if exists "aceptar o rechazar invitacion" on public.conversation_members;
 create policy "aceptar o rechazar invitacion" on public.conversation_members for update
-  using (user_id = auth.uid() and status = 'pending' and not public.is_suspended())
-  with check (user_id = auth.uid() and status in ('accepted', 'declined') and is_admin = false);
+  using (
+    conversation_members.user_id = auth.uid()
+    and conversation_members.status = 'pending'
+    and not public.is_suspended()
+  )
+  with check (
+    conversation_members.user_id = auth.uid()
+    and conversation_members.status in ('accepted', 'declined')
+    and conversation_members.is_admin = false
+  );
 
 drop policy if exists "salir de conversacion" on public.conversation_members;
 create policy "salir de conversacion" on public.conversation_members for delete
-  using (user_id = auth.uid());
+  using (conversation_members.user_id = auth.uid());
 
 -- Mensajes: nadie puede leer conversaciones privadas por ser administrador.
 -- El chat general y por estación sigue siendo público para sesiones válidas.
+-- Una conversación privada exige ser miembro aceptado y sin bloqueo; el autor
+-- conserva acceso a sus propios mensajes.
 drop policy if exists "mensajes autorizados" on public.messages;
 create policy "mensajes autorizados" on public.messages for select
   using (
-    (not is_deleted and (
-      (conversation_id is null and station_chat_id is null and auth.uid() is not null)
-      or (station_chat_id is not null and auth.uid() is not null)
-      or public.can_access_conversation(conversation_id)
-    ))
-    or user_id = auth.uid()
+    (
+      not messages.is_deleted
+      and (
+        (
+          messages.conversation_id is null
+          and messages.station_chat_id is null
+          and auth.uid() is not null
+        )
+        or (
+          messages.station_chat_id is not null
+          and messages.conversation_id is null
+          and auth.uid() is not null
+        )
+        or (
+          messages.conversation_id is not null
+          and public.can_access_conversation(messages.conversation_id)
+        )
+      )
+    )
+    or messages.user_id = auth.uid()
   );
 
 drop policy if exists "moderador elimina mensajes" on public.messages;
@@ -851,14 +964,17 @@ drop policy if exists "moderador elimina mensajes" on public.messages;
 -- Denuncias: el admin las ve, pero las resuelve solo por RPC.
 drop policy if exists "denuncias propias" on public.content_reports;
 create policy "denuncias propias" on public.content_reports for select
-  using (reporter_id = auth.uid() or public.is_admin());
+  using (
+    content_reports.reporter_id = auth.uid()
+    or public.is_admin()
+  );
 
 drop policy if exists "moderar denuncias" on public.content_reports;
 
--- Bloqueos: solo el propio usuario y el admin.
+-- Bloqueos: solo el propio usuario. El admin no necesita leer bloqueos ajenos.
 drop policy if exists "bloqueos propios" on public.user_blocks;
 create policy "bloqueos propios" on public.user_blocks for select
-  using (blocker_id = auth.uid());
+  using (user_blocks.blocker_id = auth.uid());
 
 -- ---------------------------------------------------------------------------
 -- 12. Storage: fotos de reportes privadas y moderables
@@ -889,14 +1005,29 @@ create policy "ver fotos de reportes visibles" on storage.objects for select
 grant select on public.user_moderation, public.app_settings, public.admin_audit_log
   to authenticated;
 
-revoke all on function public.log_admin_action(text, text, text, text, text, jsonb) from public;
-revoke all on function public.admin_set_user_suspension(uuid, boolean, text) from public;
-revoke all on function public.admin_set_report_visibility(uuid, boolean, text) from public;
-revoke all on function public.admin_resolve_content_report(uuid, text, text) from public;
-revoke all on function public.admin_set_image_moderation(uuid, boolean, text) from public;
-revoke all on function public.admin_delete_public_message(uuid, text) from public;
-revoke all on function public.admin_update_station(uuid, text, text, text, boolean) from public;
-revoke all on function public.admin_update_setting(text, jsonb, text) from public;
+-- Auditoría, motivos de suspensión y configuración son de solo lectura para
+-- los clientes; únicamente las RPC SECURITY DEFINER pueden escribir en ellas.
+revoke insert, update, delete on public.user_moderation, public.app_settings,
+  public.admin_audit_log from anon, authenticated;
+
+-- Las RPC administrativas se retiran a todos los roles y se conceden solo a
+-- sesiones autenticadas; cada función vuelve a validar is_admin().
+revoke all on function public.log_admin_action(text, text, text, text, text, jsonb)
+  from public, anon, authenticated;
+revoke all on function public.admin_set_user_suspension(uuid, boolean, text)
+  from public, anon, authenticated;
+revoke all on function public.admin_set_report_visibility(uuid, boolean, text)
+  from public, anon, authenticated;
+revoke all on function public.admin_resolve_content_report(uuid, text, text)
+  from public, anon, authenticated;
+revoke all on function public.admin_set_image_moderation(uuid, boolean, text)
+  from public, anon, authenticated;
+revoke all on function public.admin_delete_public_message(uuid, text)
+  from public, anon, authenticated;
+revoke all on function public.admin_update_station(uuid, text, text, text, boolean)
+  from public, anon, authenticated;
+revoke all on function public.admin_update_setting(text, jsonb, text)
+  from public, anon, authenticated;
 
 grant execute on function public.admin_set_user_suspension(uuid, boolean, text) to authenticated;
 grant execute on function public.admin_set_report_visibility(uuid, boolean, text) to authenticated;
@@ -906,12 +1037,43 @@ grant execute on function public.admin_delete_public_message(uuid, text) to auth
 grant execute on function public.admin_update_station(uuid, text, text, text, boolean) to authenticated;
 grant execute on function public.admin_update_setting(text, jsonb, text) to authenticated;
 
+-- Funciones internas y de trigger: sin EXECUTE para clientes. Las funciones que
+-- participan en políticas RLS conservan su permiso (is_admin, is_suspended,
+-- current_user_role, can_access_conversation y can_read_message_image), porque
+-- la expresión de la política se evalúa con el rol que consulta.
+revoke all on function public.is_primary_admin_profile(uuid) from public, anon, authenticated;
+revoke all on function public.handle_new_user() from public, anon, authenticated;
+revoke all on function public.prevent_self_confirmation() from public, anon, authenticated;
+revoke all on function public.calculate_db_reliability(uuid) from public, anon, authenticated;
+revoke all on function public.recompute_report_stats() from public, anon, authenticated;
+revoke all on function public.refresh_report_scores() from public, anon, authenticated;
+revoke all on function public.enforce_rate_limit() from public, anon, authenticated;
+revoke all on function public.notify_report_created() from public, anon, authenticated;
+revoke all on function public.notify_private_message() from public, anon, authenticated;
+revoke all on function public.notify_conversation_request() from public, anon, authenticated;
+revoke all on function public.protect_profile_privileged_fields() from public, anon, authenticated;
+revoke all on function public.protect_conversation_membership() from public, anon, authenticated;
+revoke all on function public.decrement_reports_count() from public, anon, authenticated;
+revoke all on function public.enforce_single_admin() from public, anon, authenticated;
+revoke all on function public.protect_primary_admin_fields() from public, anon, authenticated;
+revoke all on function public.protect_primary_admin_delete() from public, anon, authenticated;
+revoke all on function public.prevent_self_role_change() from public, anon, authenticated;
+revoke all on function public.prevent_duplicate_reports() from public, anon, authenticated;
+revoke all on function public.prevent_duplicate_content_reports() from public, anon, authenticated;
+
+-- Permisos mínimos que sí necesitan las políticas RLS de las sesiones.
+grant execute on function public.is_admin() to anon, authenticated;
+grant execute on function public.is_suspended() to anon, authenticated;
+grant execute on function public.current_user_role() to anon, authenticated;
+grant execute on function public.can_access_conversation(uuid) to authenticated;
+grant execute on function public.can_read_message_image(text) to authenticated;
+
 -- Compatibilidad con el rol heredado 'moderator': la función se mantiene para
--- no romper código antiguo, pero ninguna política del bloque 8 la usa y no
--- concede acceso al panel ni permisos sobre datos privados.
+-- no romper código antiguo, pero equivale a is_admin(), de modo que un valor
+-- 'moderator' conservado en la base no concede ningún privilegio.
 create or replace function public.is_moderator()
 returns boolean language sql stable security definer set search_path = public as $$
-  select public.current_user_role() in ('moderator', 'admin');
+  select public.is_admin();
 $$;
 
 grant execute on function public.is_moderator() to anon, authenticated;

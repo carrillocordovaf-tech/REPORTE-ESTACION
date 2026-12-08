@@ -177,7 +177,7 @@ describe("migraciones SQL", () => {
     const messagesPolicy = sql.match(/create policy "mensajes autorizados"[\s\S]*?;/)?.[0] ?? "";
     const conversationsPolicy =
       sql.match(/create policy "conversaciones de miembros"[\s\S]*?;/)?.[0] ?? "";
-    expect(messagesPolicy).toContain("public.can_access_conversation(conversation_id)");
+    expect(messagesPolicy).toContain("public.can_access_conversation(messages.conversation_id)");
     expect(messagesPolicy).not.toContain("is_admin");
     expect(messagesPolicy).not.toContain("is_moderator");
     expect(conversationsPolicy).not.toContain("is_admin");
@@ -190,9 +190,10 @@ describe("migraciones SQL", () => {
     const sql = read("20261208000000_roles_administration.sql");
 
     expect(sql).toContain("new.role not in ('user', 'moderator', 'admin')");
-    expect(sql).toContain("and role = 'admin';");
+    expect(sql).toContain("and p.role = 'admin'");
     expect(sql).not.toMatch(/and role <> 'user';/);
-    expect(sql).toContain("role in ('user', 'moderator')");
+    expect(sql).toContain("role = public.current_user_role()");
+    expect(sql).not.toContain("role in ('user', 'moderator')");
 
     const policies = sql.match(/create policy[\s\S]*?;/g) ?? [];
     expect(policies.length).toBeGreaterThan(0);
@@ -200,7 +201,43 @@ describe("migraciones SQL", () => {
       expect(policy).not.toContain("is_moderator");
     }
 
-    expect(sql).toContain("select public.current_user_role() in ('moderator', 'admin')");
+    expect(sql).toMatch(/create or replace function public\.is_moderator\(\)[\s\S]*?select public\.is_admin\(\);/);
+    expect(sql).not.toContain("select public.current_user_role() in ('moderator', 'admin')");
+  });
+
+  it("serializa los límites y evita carreras al denunciar o publicar", () => {
+    const sql = read("20261208000000_roles_administration.sql");
+
+    expect(sql).toContain("pg_advisory_xact_lock");
+    expect(sql).toContain("hashtextextended('rate:' || tg_table_name || ':' || new.user_id::text, 0)");
+    expect(sql).toContain("hashtextextended('rate:reports:' || new.user_id::text, 0)");
+    expect(sql).toContain("public.prevent_duplicate_content_reports()");
+    expect(sql).toContain("create trigger content_reports_prevent_duplicates");
+    expect(sql).toContain("'report:' || new.reporter_id::text");
+    expect(sql).toMatch(/if exists \([\s\S]*?group by reporter_id, coalesce\(message_id, report_id, report_image_id\)[\s\S]*?having count\(\*\) > 1/);
+  });
+
+  it("revoca EXECUTE de funciones internas y conserva solo las de RLS", () => {
+    const sql = read("20261208000000_roles_administration.sql");
+
+    for (const fn of [
+      "handle_new_user",
+      "prevent_self_confirmation",
+      "recompute_report_stats",
+      "enforce_rate_limit",
+      "notify_private_message",
+      "protect_profile_privileged_fields",
+      "protect_primary_admin_fields",
+      "prevent_self_role_change",
+    ]) {
+      expect(sql).toContain(`revoke all on function public.${fn}`);
+    }
+
+    expect(sql).toContain("grant execute on function public.is_admin() to anon, authenticated");
+    expect(sql).toContain("grant execute on function public.can_access_conversation(uuid) to authenticated");
+    expect(sql).toContain(
+      "revoke insert, update, delete on public.user_moderation, public.app_settings,",
+    );
   });
 
   it("no contiene sentencias que borren tablas ni datos existentes", () => {
